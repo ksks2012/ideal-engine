@@ -89,4 +89,6 @@ class Player:
         )
         player.set_position(data['x'], data['y'])
         player.team = data.get('team', 0)
+        # Set color based on team after loading
+        player.color = (255, 50, 50) if player.team == 0 else (50, 50, 255)
         return player
