@@ -17,6 +17,7 @@ class Mode:
     """Editor modes"""
     EDIT = "EDIT"
     PLAY = "PLAY"
+    MOVE = "MOVE"  # Mode for moving players only
 
 
 class Editor:
@@ -44,11 +45,11 @@ class Editor:
         # Mode
         self.mode = Mode.EDIT
         
-        # Court setup
-        court_width = 900
-        court_height = 600
+        # Court setup with NBA proportions (28.65m x 15.24m ≈ 1.88:1 ratio)
+        court_width = 950   # Represents 28.65m (length)
+        court_height = 506  # Represents 15.24m (width), maintaining 1.88:1 ratio
         court_x = 250
-        court_y = 100
+        court_y = 147  # Centered vertically: (800 - 506) / 2 ≈ 147
         self.court = Court(court_x, court_y, court_width, court_height)
         
         # Tactics and players
@@ -76,20 +77,82 @@ class Editor:
         
     def _initialize_default_players(self):
         """Initialize default player positions"""
-        # Offensive team (red)
-        positions = [
-            (350, 350, "PG"),  # Point Guard
-            (400, 250, "SG"),  # Shooting Guard
-            (400, 450, "SF"),  # Small Forward
-            (500, 300, "PF"),  # Power Forward
-            (500, 400, "C"),   # Center
+        # Get court center for positioning
+        court_center_x, court_center_y = self.court.get_center()
+        
+        # Calculate positions based on court dimensions
+        # Using meters and converting to pixels via court scale
+        scale_x = self.court.scale_x
+        scale_y = self.court.scale_y
+        
+        # Offensive team (red) - positioned on left half court
+        # Point Guard: top of the key
+        pg_x = self.court.x + int(8.0 * scale_x)  # 8m from baseline
+        pg_y = court_center_y
+        
+        # Shooting Guard: wing position
+        sg_x = self.court.x + int(6.0 * scale_x)
+        sg_y = court_center_y - int(3.5 * scale_y)
+        
+        # Small Forward: opposite wing
+        sf_x = self.court.x + int(6.0 * scale_x)
+        sf_y = court_center_y + int(3.5 * scale_y)
+        
+        # Power Forward: low post
+        pf_x = self.court.x + int(3.5 * scale_x)
+        pf_y = court_center_y - int(2.5 * scale_y)
+        
+        # Center: low post opposite side
+        c_x = self.court.x + int(3.5 * scale_x)
+        c_y = court_center_y + int(2.5 * scale_y)
+        
+        offensive_positions = [
+            (pg_x, pg_y, "PG"),  # Point Guard
+            (sg_x, sg_y, "SG"),  # Shooting Guard
+            (sf_x, sf_y, "SF"),  # Small Forward
+            (pf_x, pf_y, "PF"),  # Power Forward
+            (c_x, c_y, "C"),     # Center
         ]
         
-        for i, (x, y, pos) in enumerate(positions):
-            player = Player(i, f"Player {i+1}", pos)
+        # Add offensive team (red)
+        for i, (x, y, pos) in enumerate(offensive_positions):
+            player = Player(i, f"Off {i+1}", pos)
             player.set_position(x, y)
             player.team = 0
-            player.color = (255, 50, 50)
+            player.color = (255, 50, 50)  # Red
+            self.tactics.add_player(player)
+        
+        # Defensive team (blue) - positioned on right half court
+        # Mirror positions on the defensive end
+        def_pg_x = self.court.x + self.court.width - int(8.0 * scale_x)
+        def_pg_y = court_center_y
+        
+        def_sg_x = self.court.x + self.court.width - int(6.0 * scale_x)
+        def_sg_y = court_center_y - int(3.5 * scale_y)
+        
+        def_sf_x = self.court.x + self.court.width - int(6.0 * scale_x)
+        def_sf_y = court_center_y + int(3.5 * scale_y)
+        
+        def_pf_x = self.court.x + self.court.width - int(3.5 * scale_x)
+        def_pf_y = court_center_y - int(2.5 * scale_y)
+        
+        def_c_x = self.court.x + self.court.width - int(3.5 * scale_x)
+        def_c_y = court_center_y + int(2.5 * scale_y)
+        
+        defensive_positions = [
+            (def_pg_x, def_pg_y, "PG"),  # Point Guard
+            (def_sg_x, def_sg_y, "SG"),  # Shooting Guard
+            (def_sf_x, def_sf_y, "SF"),  # Small Forward
+            (def_pf_x, def_pf_y, "PF"),  # Power Forward
+            (def_c_x, def_c_y, "C"),     # Center
+        ]
+        
+        # Add defensive team (blue)
+        for i, (x, y, pos) in enumerate(defensive_positions):
+            player = Player(i + 5, f"Def {i+1}", pos)
+            player.set_position(x, y)
+            player.team = 1
+            player.color = (50, 50, 255)  # Blue
             self.tactics.add_player(player)
             
     def handle_events(self):
@@ -126,6 +189,11 @@ class Editor:
             self.simulator.reset()
             self.simulator.execute_arrows(self.tactics.arrows)
             self.simulator.start()
+            
+        elif event.key == pygame.K_m:
+            # Switch to MOVE mode
+            self.mode = Mode.MOVE
+            self.simulator.stop()
             
         elif event.key == pygame.K_SPACE:
             # Pause/Resume simulation
@@ -170,7 +238,7 @@ class Editor:
     def _handle_mouse_down(self, event):
         """Handle mouse button down events"""
         if event.button == 1:  # Left click
-            if self.mode == Mode.EDIT:
+            if self.mode == Mode.EDIT or self.mode == Mode.MOVE:
                 mouse_x, mouse_y = event.pos
                 
                 # Check if clicking on a player
@@ -180,9 +248,11 @@ class Editor:
                     self.selected_player = clicked_player
                     self.dragging = True
                     
-                    # Start drawing arrow from player
-                    self.drawing_arrow = True
-                    self.arrow_start = (clicked_player.x, clicked_player.y)
+                    # Only draw arrow in EDIT mode, not MOVE mode
+                    if self.mode == Mode.EDIT:
+                        # Start drawing arrow from player
+                        self.drawing_arrow = True
+                        self.arrow_start = (clicked_player.x, clicked_player.y)
                     
         elif event.button == 3:  # Right click
             if self.mode == Mode.EDIT and self.drawing_arrow:
@@ -211,9 +281,13 @@ class Editor:
                 self.drawing_arrow = False
                 self.arrow_start = None
                 
+            elif self.mode == Mode.MOVE:
+                # In MOVE mode, just stop dragging
+                self.dragging = False
+                
     def _handle_mouse_motion(self, event):
         """Handle mouse motion events"""
-        if self.mode == Mode.EDIT and self.dragging and self.selected_player:
+        if (self.mode == Mode.EDIT or self.mode == Mode.MOVE) and self.dragging and self.selected_player:
             mouse_x, mouse_y = event.pos
             
             # Update player position if on court
@@ -312,20 +386,26 @@ class Editor:
                              player.radius)
             
             # Draw player position text
-            text = self.font_small.render(player.position, True, (255, 255, 255))
+            text_color = (255, 255, 255) if player.team == 0 else (255, 255, 200)
+            text = self.font_small.render(player.position, True, text_color)
             text_rect = text.get_rect(center=(int(player.x), int(player.y)))
             self.screen.blit(text, text_rect)
             
     def _draw_mode_indicator(self):
         """Draw current mode indicator"""
-        mode_color = (0, 255, 0) if self.mode == Mode.EDIT else (255, 165, 0)
+        mode_colors = {
+            Mode.EDIT: (0, 255, 0),      # Green for EDIT
+            Mode.PLAY: (255, 165, 0),    # Orange for PLAY
+            Mode.MOVE: (255, 255, 0),    # Yellow for MOVE
+        }
+        mode_color = mode_colors.get(self.mode, (255, 255, 255))
         mode_text = self.font_large.render(f"Mode: {self.mode}", True, mode_color)
         self.screen.blit(mode_text, (self.width // 2 - 100, 20))
         
     def _draw_help_text(self):
         """Draw help text"""
         help_texts = [
-            "E: Edit Mode | P: Play Mode | Space: Pause/Resume",
+            "E: Edit Mode | M: Move Mode | P: Play Mode | Space: Pause/Resume",
             "1: Move Arrow | 2: Pass Arrow | 3: Screen Arrow",
             "C: Clear Arrows | Ctrl+S: Save | Ctrl+L: Load",
         ]
