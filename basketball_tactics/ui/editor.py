@@ -56,6 +56,10 @@ class Editor:
         self.tactics = Tactics("New Play")
         self._initialize_default_players()
         
+        # Initialize basketball at center court
+        court_center = self.court.get_center()
+        self.tactics.basketball.set_position(court_center[0], court_center[1])
+        
         # Simulator
         self.simulator = Simulator(self.tactics.players)
         
@@ -66,6 +70,7 @@ class Editor:
         # Edit mode state
         self.selected_player: Optional[Player] = None
         self.dragging = False
+        self.dragging_ball = False  # Track if dragging basketball
         self.drawing_arrow = False
         self.arrow_start: Optional[Tuple[int, int]] = None
         self.arrow_type = "move"
@@ -228,6 +233,10 @@ class Editor:
             if self.mode == Mode.EDIT:
                 self.tactics.clear_arrows()
                 
+        elif event.key == pygame.K_b:
+            # Toggle basketball visibility
+            self.tactics.basketball.visible = not self.tactics.basketball.visible
+            
         elif event.key == pygame.K_1:
             self.arrow_type = "move"
         elif event.key == pygame.K_2:
@@ -240,6 +249,11 @@ class Editor:
         if event.button == 1:  # Left click
             if self.mode == Mode.EDIT or self.mode == Mode.MOVE:
                 mouse_x, mouse_y = event.pos
+                
+                # Check if clicking on basketball first
+                if self._is_point_on_basketball(mouse_x, mouse_y):
+                    self.dragging_ball = True
+                    return
                 
                 # Check if clicking on a player
                 clicked_player = self._get_player_at_position(mouse_x, mouse_y)
@@ -285,14 +299,28 @@ class Editor:
                 # In MOVE mode, just stop dragging
                 self.dragging = False
                 
+            # Stop dragging basketball
+            self.dragging_ball = False
+                
     def _handle_mouse_motion(self, event):
         """Handle mouse motion events"""
+        mouse_x, mouse_y = event.pos
+        
+        # Handle basketball dragging
+        if self.dragging_ball and self.court.is_point_on_court(mouse_x, mouse_y):
+            self.tactics.basketball.set_position(mouse_x, mouse_y)
+            self.tactics.basketball.release()  # Release from player when manually moved
+            return
+        
+        # Handle player dragging
         if (self.mode == Mode.EDIT or self.mode == Mode.MOVE) and self.dragging and self.selected_player:
-            mouse_x, mouse_y = event.pos
-            
             # Update player position if on court
             if self.court.is_point_on_court(mouse_x, mouse_y):
                 self.selected_player.set_position(mouse_x, mouse_y)
+                
+                # If ball is held by this player, move ball with player
+                if self.tactics.basketball.held_by_player_id == self.selected_player.id:
+                    self.tactics.basketball.set_position(mouse_x, mouse_y)
                 
     def _get_player_at_position(self, x: int, y: int) -> Optional[Player]:
         """Get player at given position"""
@@ -301,6 +329,14 @@ class Editor:
             if distance <= player.radius:
                 return player
         return None
+    
+    def _is_point_on_basketball(self, x: int, y: int) -> bool:
+        """Check if point is on basketball"""
+        if not self.tactics.basketball.visible:
+            return False
+        ball = self.tactics.basketball
+        distance = ((ball.x - x)**2 + (ball.y - y)**2) ** 0.5
+        return distance <= ball.radius
     
     def update(self):
         """Update game state"""
@@ -325,6 +361,9 @@ class Editor:
         
         # Draw players
         self._draw_players()
+        
+        # Draw basketball
+        self._draw_basketball()
         
         # Draw UI panels
         self.strategy_panel.draw(self.screen, self.font_small, self.tactics.tags)
@@ -391,6 +430,35 @@ class Editor:
             text_rect = text.get_rect(center=(int(player.x), int(player.y)))
             self.screen.blit(text, text_rect)
             
+    def _draw_basketball(self):
+        """Draw the basketball"""
+        if not self.tactics.basketball.visible:
+            return
+            
+        ball = self.tactics.basketball
+        
+        # Draw basketball shadow for depth
+        shadow_offset = 2
+        pygame.draw.circle(self.screen, (100, 70, 0),
+                         (int(ball.x) + shadow_offset, int(ball.y) + shadow_offset),
+                         ball.radius, 0)
+        
+        # Draw basketball main body
+        pygame.draw.circle(self.screen, ball.color,
+                         (int(ball.x), int(ball.y)),
+                         ball.radius)
+        
+        # Draw basketball outline
+        pygame.draw.circle(self.screen, (200, 100, 0),
+                         (int(ball.x), int(ball.y)),
+                         ball.radius, 2)
+        
+        # Draw basketball lines for detail
+        pygame.draw.arc(self.screen, (200, 100, 0),
+                       (int(ball.x) - ball.radius, int(ball.y) - ball.radius,
+                        ball.radius * 2, ball.radius * 2),
+                       0, 3.14159, 1)
+            
     def _draw_mode_indicator(self):
         """Draw current mode indicator"""
         mode_colors = {
@@ -405,9 +473,9 @@ class Editor:
     def _draw_help_text(self):
         """Draw help text"""
         help_texts = [
-            "E: Edit Mode | M: Move Mode | P: Play Mode | Space: Pause/Resume",
-            "1: Move Arrow | 2: Pass Arrow | 3: Screen Arrow",
-            "C: Clear Arrows | Ctrl+S: Save | Ctrl+L: Load",
+            "E: Edit Mode | M: Move Mode | P: Play Mode | B: Toggle Ball | Space: Pause",
+            "1: Move Arrow | 2: Pass Arrow | 3: Screen Arrow | C: Clear Arrows",
+            "Ctrl+S: Save | Ctrl+L: Load | Drag Ball: Reposition Basketball",
         ]
         
         y_offset = self.height - 60

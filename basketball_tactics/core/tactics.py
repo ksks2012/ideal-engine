@@ -6,6 +6,7 @@
 import json
 from typing import List, Dict, Tuple
 from .player import Player
+from .basketball import Basketball
 
 
 class Arrow:
@@ -72,6 +73,7 @@ class Tactics:
         self.arrows: List[Arrow] = []
         self.tags: List[str] = []  # Strategy tags (e.g., "Pick and Roll", "Zone Defense")
         self.description = ""
+        self.basketball = Basketball()  # Add basketball to tactics
         
     def add_player(self, player: Player):
         """Add a player to the tactics"""
@@ -98,6 +100,7 @@ class Tactics:
             'arrows': [a.to_dict() for a in self.arrows],
             'tags': self.tags,
             'description': self.description,
+            'basketball': self.basketball.to_dict(),
         }
     
     @staticmethod
@@ -108,6 +111,13 @@ class Tactics:
         tactics.arrows = [Arrow.from_dict(a) for a in data.get('arrows', [])]
         tactics.tags = data.get('tags', [])
         tactics.description = data.get('description', '')
+        
+        # Load basketball if exists, otherwise create default
+        if 'basketball' in data:
+            tactics.basketball = Basketball.from_dict(data['basketball'])
+        else:
+            tactics.basketball = Basketball()
+            
         return tactics
     
     def save_to_file(self, filename: str):
