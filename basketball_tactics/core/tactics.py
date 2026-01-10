@@ -7,6 +7,7 @@ import json
 from typing import List, Dict, Tuple
 from .player import Player
 from .basketball import Basketball
+from .stage import StageManager
 
 
 class Arrow:
@@ -74,6 +75,7 @@ class Tactics:
         self.tags: List[str] = []  # Strategy tags (e.g., "Pick and Roll", "Zone Defense")
         self.description = ""
         self.basketball = Basketball()  # Add basketball to tactics
+        self.stage_manager = StageManager()  # Add stage management
         
     def add_player(self, player: Player):
         """Add a player to the tactics"""
@@ -101,6 +103,7 @@ class Tactics:
             'tags': self.tags,
             'description': self.description,
             'basketball': self.basketball.to_dict(),
+            'stages': self.stage_manager.to_dict(),
         }
     
     @staticmethod
@@ -117,6 +120,12 @@ class Tactics:
             tactics.basketball = Basketball.from_dict(data['basketball'])
         else:
             tactics.basketball = Basketball()
+        
+        # Load stages if exists
+        if 'stages' in data:
+            tactics.stage_manager = StageManager.from_dict(data['stages'])
+        else:
+            tactics.stage_manager = StageManager()
             
         return tactics
     

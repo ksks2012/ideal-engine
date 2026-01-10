@@ -74,6 +74,9 @@ class Editor:
         self.drawing_arrow = False
         self.arrow_start: Optional[Tuple[int, int]] = None
         self.arrow_type = "move"
+        self.selected_arrow: Optional[Arrow] = None  # Track selected arrow for moving
+        self.dragging_arrow = False  # Track if dragging arrow
+        self.arrow_drag_offset = (0, 0)  # Offset for arrow dragging
         
         # Fonts
         self.font_large = pygame.font.Font(None, 36)
@@ -237,6 +240,42 @@ class Editor:
             # Toggle basketball visibility
             self.tactics.basketball.visible = not self.tactics.basketball.visible
             
+        elif event.key == pygame.K_n:
+            # Create new stage from current state
+            stage = self.tactics.stage_manager.create_new_stage(
+                self.tactics.players, 
+                self.tactics.basketball, 
+                self.tactics.arrows
+            )
+            print(f"Created {stage.name} (Total: {self.tactics.stage_manager.get_stage_count()})")
+            
+        elif event.key == pygame.K_u:
+            # Update current stage with current state
+            self.tactics.stage_manager.update_current_stage(
+                self.tactics.players, 
+                self.tactics.basketball, 
+                self.tactics.arrows
+            )
+            current = self.tactics.stage_manager.get_current_stage()
+            if current:
+                print(f"Updated {current.name}")
+            
+        elif event.key == pygame.K_LEFT:
+            # Go to previous stage
+            if self.tactics.stage_manager.previous_stage():
+                stage = self.tactics.stage_manager.get_current_stage()
+                if stage:
+                    stage.restore_state(self.tactics.players, self.tactics.basketball, self.tactics.arrows)
+                    print(f"Loaded {stage.name}")
+                    
+        elif event.key == pygame.K_RIGHT:
+            # Go to next stage
+            if self.tactics.stage_manager.next_stage():
+                stage = self.tactics.stage_manager.get_current_stage()
+                if stage:
+                    stage.restore_state(self.tactics.players, self.tactics.basketball, self.tactics.arrows)
+                    print(f"Loaded {stage.name}")
+            
         elif event.key == pygame.K_1:
             self.arrow_type = "move"
         elif event.key == pygame.K_2:
@@ -250,7 +289,17 @@ class Editor:
             if self.mode == Mode.EDIT or self.mode == Mode.MOVE:
                 mouse_x, mouse_y = event.pos
                 
-                # Check if clicking on basketball first
+                # Check if clicking on an arrow first (for move arrows)
+                clicked_arrow = self._get_arrow_at_position(mouse_x, mouse_y)
+                if clicked_arrow and clicked_arrow.arrow_type == "move":
+                    self.selected_arrow = clicked_arrow
+                    self.dragging_arrow = True
+                    # Calculate offset from arrow start to click point
+                    self.arrow_drag_offset = (mouse_x - clicked_arrow.start[0], 
+                                             mouse_y - clicked_arrow.start[1])
+                    return
+                
+                # Check if clicking on basketball
                 if self._is_point_on_basketball(mouse_x, mouse_y):
                     self.dragging_ball = True
                     return
@@ -301,10 +350,48 @@ class Editor:
                 
             # Stop dragging basketball
             self.dragging_ball = False
+            
+            # Stop dragging arrow
+            self.dragging_arrow = False
+            self.selected_arrow = None
                 
     def _handle_mouse_motion(self, event):
         """Handle mouse motion events"""
         mouse_x, mouse_y = event.pos
+        
+        # Handle arrow dragging (move arrows with players and ball)
+        if self.dragging_arrow and self.selected_arrow:
+            if self.court.is_point_on_court(mouse_x, mouse_y):
+                # Calculate new arrow position
+                new_start_x = mouse_x - self.arrow_drag_offset[0]
+                new_start_y = mouse_y - self.arrow_drag_offset[1]
+                
+                # Calculate displacement
+                dx = new_start_x - self.selected_arrow.start[0]
+                dy = new_start_y - self.selected_arrow.start[1]
+                
+                # Move arrow
+                self.selected_arrow.start = (new_start_x, new_start_y)
+                self.selected_arrow.end = (self.selected_arrow.end[0] + dx, 
+                                          self.selected_arrow.end[1] + dy)
+                
+                # Move associated player if exists
+                if self.selected_arrow.player_id is not None:
+                    player = self._get_player_by_id(self.selected_arrow.player_id)
+                    if player:
+                        player.set_position(new_start_x, new_start_y)
+                        
+                        # If player holds the ball, move ball too
+                        if self.tactics.basketball.held_by_player_id == player.id:
+                            self.tactics.basketball.set_position(new_start_x, new_start_y)
+                
+                # Check if basketball is on the arrow path and move it too
+                if self._is_basketball_on_arrow(self.selected_arrow):
+                    ball_x = self.tactics.basketball.x + dx
+                    ball_y = self.tactics.basketball.y + dy
+                    self.tactics.basketball.set_position(ball_x, ball_y)
+                    
+            return
         
         # Handle basketball dragging
         if self.dragging_ball and self.court.is_point_on_court(mouse_x, mouse_y):
@@ -329,6 +416,33 @@ class Editor:
             if distance <= player.radius:
                 return player
         return None
+    
+    def _get_player_by_id(self, player_id: int) -> Optional[Player]:
+        """Get player by ID"""
+        for player in self.tactics.players:
+            if player.id == player_id:
+                return player
+        return None
+    
+    def _get_arrow_at_position(self, x: int, y: int) -> Optional[Arrow]:
+        """Get arrow at given position (check if clicking on arrow start point)"""
+        for arrow in self.tactics.arrows:
+            # Check if clicking near arrow start point (within 15 pixels)
+            distance = ((arrow.start[0] - x)**2 + (arrow.start[1] - y)**2) ** 0.5
+            if distance <= 15:
+                return arrow
+        return None
+    
+    def _is_basketball_on_arrow(self, arrow: Arrow) -> bool:
+        """Check if basketball is overlapping with arrow path"""
+        ball = self.tactics.basketball
+        
+        # Simple check: is ball close to arrow start or end
+        start_dist = ((ball.x - arrow.start[0])**2 + (ball.y - arrow.start[1])**2) ** 0.5
+        end_dist = ((ball.x - arrow.end[0])**2 + (ball.y - arrow.end[1])**2) ** 0.5
+        
+        # If ball is within 30 pixels of start or end, consider it "on" the arrow
+        return start_dist <= 30 or end_dist <= 30
     
     def _is_point_on_basketball(self, x: int, y: int) -> bool:
         """Check if point is on basketball"""
@@ -372,6 +486,9 @@ class Editor:
         # Draw mode indicator
         self._draw_mode_indicator()
         
+        # Draw stage indicator
+        self._draw_stage_indicator()
+        
         # Draw help text
         self._draw_help_text()
         
@@ -380,15 +497,19 @@ class Editor:
     def _draw_arrows(self):
         """Draw all tactics arrows"""
         for arrow in self.tactics.arrows:
+            # Highlight selected arrow
+            if arrow == self.selected_arrow:
+                # Draw thicker highlight
+                self._draw_arrow(arrow.start, arrow.end, (255, 255, 255), width=5)
             self._draw_arrow(arrow.start, arrow.end, arrow.color)
             
     def _draw_arrow(self, start: Tuple[float, float], end: Tuple[float, float],
-                   color: Tuple[int, int, int]):
+                   color: Tuple[int, int, int], width: int = 3):
         """Draw a single arrow"""
         # Draw line
         pygame.draw.line(self.screen, color,
                         (int(start[0]), int(start[1])),
-                        (int(end[0]), int(end[1])), 3)
+                        (int(end[0]), int(end[1])), width)
         
         # Draw arrowhead
         import math
@@ -470,12 +591,26 @@ class Editor:
         mode_text = self.font_large.render(f"Mode: {self.mode}", True, mode_color)
         self.screen.blit(mode_text, (self.width // 2 - 100, 20))
         
+    def _draw_stage_indicator(self):
+        """Draw current stage indicator"""
+        stage_count = self.tactics.stage_manager.get_stage_count()
+        current_stage = self.tactics.stage_manager.get_current_stage()
+        
+        if stage_count > 0 and current_stage:
+            stage_text = f"Stage: {current_stage.stage_number}/{stage_count}"
+            text = self.font_medium.render(stage_text, True, (200, 200, 255))
+            self.screen.blit(text, (self.width // 2 - 80, 60))
+        elif stage_count == 0:
+            stage_text = "No stages (Press N to create)"
+            text = self.font_small.render(stage_text, True, (150, 150, 150))
+            self.screen.blit(text, (self.width // 2 - 100, 60))
+        
     def _draw_help_text(self):
         """Draw help text"""
         help_texts = [
-            "E: Edit Mode | M: Move Mode | P: Play Mode | B: Toggle Ball | Space: Pause",
-            "1: Move Arrow | 2: Pass Arrow | 3: Screen Arrow | C: Clear Arrows",
-            "Ctrl+S: Save | Ctrl+L: Load | Drag Ball: Reposition Basketball",
+            "E: Edit | M: Move | P: Play | B: Toggle Ball | N: New Stage | U: Update Stage",
+            "←/→: Prev/Next Stage | 1/2/3: Arrow Types | C: Clear | Drag Arrow: Move All",
+            "Ctrl+S: Save | Ctrl+L: Load | Space: Pause",
         ]
         
         y_offset = self.height - 60
