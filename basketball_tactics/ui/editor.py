@@ -286,7 +286,20 @@ class Editor:
     def _handle_mouse_down(self, event):
         """Handle mouse button down events"""
         if event.button == 1:  # Left click
-            if self.mode == Mode.EDIT or self.mode == Mode.MOVE:
+            if self.mode == Mode.EDIT:
+                mouse_x, mouse_y = event.pos
+                
+                # In EDIT mode, only allow drawing arrows, not moving players
+                # Check if clicking on a player to start drawing arrow
+                clicked_player = self._get_player_at_position(mouse_x, mouse_y)
+                
+                if clicked_player:
+                    self.selected_player = clicked_player
+                    # Start drawing arrow from player (no dragging in EDIT mode)
+                    self.drawing_arrow = True
+                    self.arrow_start = (clicked_player.x, clicked_player.y)
+                    
+            elif self.mode == Mode.MOVE:
                 mouse_x, mouse_y = event.pos
                 
                 # Check if clicking on an arrow first (for move arrows)
@@ -311,17 +324,31 @@ class Editor:
                     self.selected_player = clicked_player
                     self.dragging = True
                     
-                    # Only draw arrow in EDIT mode, not MOVE mode
-                    if self.mode == Mode.EDIT:
-                        # Start drawing arrow from player
-                        self.drawing_arrow = True
-                        self.arrow_start = (clicked_player.x, clicked_player.y)
-                    
         elif event.button == 3:  # Right click
             if self.mode == Mode.EDIT and self.drawing_arrow:
                 # Cancel arrow drawing
                 self.drawing_arrow = False
                 self.arrow_start = None
+            elif self.mode == Mode.EDIT or self.mode == Mode.MOVE:
+                # Right click on player to toggle ball possession
+                mouse_x, mouse_y = event.pos
+                clicked_player = self._get_player_at_position(mouse_x, mouse_y)
+                if clicked_player:
+                    # Toggle ball possession
+                    if self.tactics.basketball.held_by_player_id == clicked_player.id:
+                        # Release ball
+                        self.tactics.basketball.release()
+                        self.tactics.basketball.visible = True
+                        print(f"Ball released from {clicked_player.name}")
+                    else:
+                        # Give ball to player
+                        self.tactics.basketball.attach_to_player(
+                            clicked_player.id, 
+                            clicked_player.x, 
+                            clicked_player.y
+                        )
+                        self.tactics.basketball.visible = False  # Hide main ball
+                        print(f"Ball given to {clicked_player.name}")
                 
     def _handle_mouse_up(self, event):
         """Handle mouse button up events"""
@@ -359,7 +386,7 @@ class Editor:
         """Handle mouse motion events"""
         mouse_x, mouse_y = event.pos
         
-        # Handle arrow dragging (move arrows with players and ball)
+        # Handle arrow dragging (move arrows with players and ball) - MOVE mode only
         if self.dragging_arrow and self.selected_arrow:
             if self.court.is_point_on_court(mouse_x, mouse_y):
                 # Calculate new arrow position
@@ -393,14 +420,14 @@ class Editor:
                     
             return
         
-        # Handle basketball dragging
+        # Handle basketball dragging - MOVE mode only
         if self.dragging_ball and self.court.is_point_on_court(mouse_x, mouse_y):
             self.tactics.basketball.set_position(mouse_x, mouse_y)
             self.tactics.basketball.release()  # Release from player when manually moved
             return
         
-        # Handle player dragging
-        if (self.mode == Mode.EDIT or self.mode == Mode.MOVE) and self.dragging and self.selected_player:
+        # Handle player dragging - MOVE mode only
+        if self.mode == Mode.MOVE and self.dragging and self.selected_player:
             # Update player position if on court
             if self.court.is_point_on_court(mouse_x, mouse_y):
                 self.selected_player.set_position(mouse_x, mouse_y)
@@ -471,7 +498,7 @@ class Editor:
         # Draw current arrow being created
         if self.mode == Mode.EDIT and self.drawing_arrow and self.arrow_start:
             mouse_x, mouse_y = pygame.mouse.get_pos()
-            self._draw_arrow(self.arrow_start, (mouse_x, mouse_y), (150, 150, 150))
+            self._draw_arrow(self.arrow_start, (mouse_x, mouse_y), (150, 150, 150), arrow_type=self.arrow_type)
         
         # Draw players
         self._draw_players()
@@ -500,35 +527,55 @@ class Editor:
             # Highlight selected arrow
             if arrow == self.selected_arrow:
                 # Draw thicker highlight
-                self._draw_arrow(arrow.start, arrow.end, (255, 255, 255), width=5)
-            self._draw_arrow(arrow.start, arrow.end, arrow.color)
+                self._draw_arrow(arrow.start, arrow.end, (255, 255, 255), width=5, arrow_type=arrow.arrow_type)
+            self._draw_arrow(arrow.start, arrow.end, arrow.color, arrow_type=arrow.arrow_type)
             
     def _draw_arrow(self, start: Tuple[float, float], end: Tuple[float, float],
-                   color: Tuple[int, int, int], width: int = 3):
-        """Draw a single arrow"""
+                   color: Tuple[int, int, int], width: int = 3, arrow_type: str = "move"):
+        """Draw a single arrow with type-specific head"""
+        import math
+        
         # Draw line
         pygame.draw.line(self.screen, color,
                         (int(start[0]), int(start[1])),
                         (int(end[0]), int(end[1])), width)
         
-        # Draw arrowhead
-        import math
+        # Calculate angle
         angle = math.atan2(end[1] - start[1], end[0] - start[0])
         arrow_size = 15
         
-        left_angle = angle + 2.8
-        right_angle = angle - 2.8
-        
-        left_point = (
-            end[0] - arrow_size * math.cos(left_angle),
-            end[1] - arrow_size * math.sin(left_angle)
-        )
-        right_point = (
-            end[0] - arrow_size * math.cos(right_angle),
-            end[1] - arrow_size * math.sin(right_angle)
-        )
-        
-        pygame.draw.polygon(self.screen, color, [end, left_point, right_point])
+        if arrow_type == "screen":
+            # Draw T-shaped head for screen arrows
+            # Perpendicular line at the end
+            t_length = 20  # Length of T cross
+            perp_angle = angle + math.pi / 2
+            
+            # Calculate T bar endpoints
+            t_left_x = end[0] + t_length / 2 * math.cos(perp_angle)
+            t_left_y = end[1] + t_length / 2 * math.sin(perp_angle)
+            t_right_x = end[0] - t_length / 2 * math.cos(perp_angle)
+            t_right_y = end[1] - t_length / 2 * math.sin(perp_angle)
+            
+            # Draw T bar
+            pygame.draw.line(self.screen, color,
+                           (int(t_left_x), int(t_left_y)),
+                           (int(t_right_x), int(t_right_y)),
+                           width + 1)
+        else:
+            # Draw regular arrowhead for move and pass arrows
+            left_angle = angle + 2.8
+            right_angle = angle - 2.8
+            
+            left_point = (
+                end[0] - arrow_size * math.cos(left_angle),
+                end[1] - arrow_size * math.sin(left_angle)
+            )
+            right_point = (
+                end[0] - arrow_size * math.cos(right_angle),
+                end[1] - arrow_size * math.sin(right_angle)
+            )
+            
+            pygame.draw.polygon(self.screen, color, [end, left_point, right_point])
         
     def _draw_players(self):
         """Draw all players"""
@@ -551,9 +598,17 @@ class Editor:
             text_rect = text.get_rect(center=(int(player.x), int(player.y)))
             self.screen.blit(text, text_rect)
             
+            # Draw basketball on player if held
+            if self.tactics.basketball.held_by_player_id == player.id:
+                self._draw_basketball_on_player(player)
+            
     def _draw_basketball(self):
-        """Draw the basketball"""
+        """Draw the basketball (only when not held by player)"""
         if not self.tactics.basketball.visible:
+            return
+        
+        # Don't draw if held by a player (will be drawn on player instead)
+        if self.tactics.basketball.held_by_player_id is not None:
             return
             
         ball = self.tactics.basketball
@@ -579,6 +634,30 @@ class Editor:
                        (int(ball.x) - ball.radius, int(ball.y) - ball.radius,
                         ball.radius * 2, ball.radius * 2),
                        0, 3.14159, 1)
+    
+    def _draw_basketball_on_player(self, player):
+        """Draw a small basketball indicator on player (top-right corner)"""
+        # Position: top-right of player circle
+        ball_offset_x = 10  # 10 pixels to the right
+        ball_offset_y = -10  # 10 pixels up
+        ball_x = int(player.x + ball_offset_x)
+        ball_y = int(player.y + ball_offset_y)
+        ball_radius = 6  # Smaller radius for indicator
+        
+        # Draw basketball shadow
+        pygame.draw.circle(self.screen, (100, 70, 0),
+                         (ball_x + 1, ball_y + 1),
+                         ball_radius, 0)
+        
+        # Draw basketball main body
+        pygame.draw.circle(self.screen, (255, 140, 0),  # Orange
+                         (ball_x, ball_y),
+                         ball_radius)
+        
+        # Draw basketball outline
+        pygame.draw.circle(self.screen, (200, 100, 0),
+                         (ball_x, ball_y),
+                         ball_radius, 2)
             
     def _draw_mode_indicator(self):
         """Draw current mode indicator"""
@@ -608,9 +687,9 @@ class Editor:
     def _draw_help_text(self):
         """Draw help text"""
         help_texts = [
-            "E: Edit | M: Move | P: Play | B: Toggle Ball | N: New Stage | U: Update Stage",
-            "←/→: Prev/Next Stage | 1/2/3: Arrow Types | C: Clear | Drag Arrow: Move All",
-            "Ctrl+S: Save | Ctrl+L: Load | Space: Pause",
+            "E: Edit (Draw Only) | M: Move (Drag All) | P: Play | Right-Click: Give/Take Ball",
+            "←/→: Prev/Next Stage | 1: Move | 2: Pass | 3: Screen (T-shape) | N/U: Stage",
+            "Ctrl+S: Save | Ctrl+L: Load | C: Clear | Space: Pause",
         ]
         
         y_offset = self.height - 60
